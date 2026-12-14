@@ -302,31 +302,30 @@ impl<'a> EntryDownloadRequest<'a> {
         }
 
         let entry_size = *entry.uncompressed_size();
-        let size_match = entry_size == file_size;
-
-        if !size_match {
+        if entry_size != file_size {
             warn!("Size mismatch: {}/{}", entry_size, file_size);
-            if file_size > entry_size {
-                return Ok(EntryDownloadState::Borked);
-            }
-
             return Ok(EntryDownloadState::Borked);
         }
 
-        // We must be calculating the hash incorrectly or something
-        // let hash = match hash_file_crc32(&path) {
-        //     Ok(hash) => hash,
-        //     Err(_) => {
-        //         warn!("Failed to retrieve hash for file {}", entry.name());
-        //         0
-        //     }
-        // };
+        // Size alone isn't enough: game updates can replace a file with a
+        // different one of the same size, and we must re-download those too.
+        let hash = match hash_file_crc32(&path) {
+            Ok(hash) => hash,
+            Err(err) => {
+                warn!("Failed to retrieve hash for file {}: {}", entry.name(), err);
+                return Ok(EntryDownloadState::Borked);
+            }
+        };
 
-        // let hash_match = *entry.crc32() != hash;
-        // if !hash_match {
-        //     warn!("Hash mismatch");
-        //     return EntryDownloadState::Borked;
-        // }
+        if *entry.crc32() != hash {
+            warn!(
+                "Hash mismatch for {}: expected {:08x}, got {:08x}",
+                entry.name(),
+                entry.crc32(),
+                hash
+            );
+            return Ok(EntryDownloadState::Borked);
+        }
 
         Ok(EntryDownloadState::Complete)
     }
@@ -548,7 +547,7 @@ impl ZipDownloader {
 
         if state == EntryDownloadState::Borked {
             warn!("Found borked file {}", entry.name());
-            file.set_len(*entry.uncompressed_size() as u64).await?;
+            file.set_len(0).await?;
         }
 
         let writer = tokio::io::BufWriter::new(file);
