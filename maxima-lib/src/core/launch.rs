@@ -402,12 +402,19 @@ async fn request_opaque_ooa_token(access_token: &str) -> Result<String, AuthErro
 pub async fn mx_linux_setup() -> Result<(), NativeError> {
     use crate::unix::wine::{
         check_runtime_validity, check_wine_validity, get_lutris_runtimes, install_runtime,
-        install_wine, setup_wine_registry,
+        install_wine, is_root, setup_wine_registry,
     };
 
     info!("Verifying wine dependencies...");
 
-    let skip = std::env::var("MAXIMA_DISABLE_WINE_VERIFICATION").is_ok();
+    // Proton/umu (and therefore EAC's Proton runtime) can't run as root, and
+    // run_wine_command falls back to system Wine there, so there's no point in
+    // downloading them - and it used to make root installs fail late.
+    let root_with_system_wine = is_root() && std::env::var_os("MAXIMA_WINE_COMMAND").is_none();
+    let skip = std::env::var("MAXIMA_DISABLE_WINE_VERIFICATION").is_ok() || root_with_system_wine;
+    if root_with_system_wine {
+        info!("Running as root, using system Wine instead of Proton/umu");
+    }
     if !skip {
         if !check_wine_validity().await? {
             install_wine().await?;

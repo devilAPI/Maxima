@@ -91,6 +91,31 @@ pub fn umu_bin() -> Result<PathBuf, NativeError> {
     Ok(maxima_dir()?.join("wine/umu/umu-run"))
 }
 
+/// Whether the current process is running as root.
+pub(crate) fn is_root() -> bool {
+    // SAFETY: geteuid is always safe to call and has no failure mode.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// Resolves the executable used to run Windows binaries on Unix.
+///
+/// `umu-run` (the Proton-based runtime used by default) refuses to run as
+/// root ("This script should never be run as the root user"), which breaks
+/// headless/root setups such as dedicated servers and containers. Use the
+/// system Wine installation in that case, or when umu hasn't been installed.
+fn wine_command() -> Result<String, NativeError> {
+    if let Some(command) = env::var_os("MAXIMA_WINE_COMMAND").filter(|v| !v.is_empty()) {
+        return Ok(command.to_string_lossy().into_owned());
+    }
+
+    let umu = umu_bin()?;
+    if !is_root() && umu.exists() {
+        return Ok(umu.to_string_lossy().into_owned());
+    }
+
+    Ok("wine".to_string())
+}
+
 fn versions() -> Result<Versions, NativeError> {
     let file = maxima_dir()?.join(VERSION_FILE);
     if !file.exists() {
@@ -244,10 +269,8 @@ pub async fn run_wine_command<I: IntoIterator<Item = T>, T: AsRef<OsStr>>(
     let proton_path = proton_dir()?;
     let proton_prefix_path = wine_prefix_dir()?;
     let eac_path = eac_dir()?;
-    let umu_bin = umu_bin()?;
 
-    let wine_path =
-        env::var("MAXIMA_WINE_COMMAND").unwrap_or_else(|_| umu_bin.to_string_lossy().to_string());
+    let wine_path = wine_command()?;
 
     // Create command with all necessary wine env variables
     let mut binding = Command::new(wine_path.clone());
